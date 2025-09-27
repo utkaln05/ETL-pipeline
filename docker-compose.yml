@@ -1,0 +1,56 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:13
+    container_name: etl_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      # Map host port 5433 to container 5432 to avoid conflicts on host port 5432
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # Airflow service (webserver + scheduler in development mode)
+  airflow:
+    build: .
+    image: etl_airflow:local
+    container_name: etl_airflow
+    restart: unless-stopped
+    environment:
+      # Airflow will use the Postgres service as its metadata DB
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: postgresql+psycopg2://postgres:postgres@postgres:5432/postgres
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'False'
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ./logs:/opt/airflow/logs
+      - ./plugins:/opt/airflow/plugins
+    depends_on:
+      - postgres
+    command: bash -c "airflow scheduler & exec airflow webserver"
+
+  # One-off initializer: runs DB migrations and creates an admin user. Run once after postgres is up.
+  airflow-init:
+    build: .
+    image: etl_airflow:local
+    container_name: etl_airflow_init
+    entrypoint: ["bash", "-c"]
+    command: |
+      "airflow db upgrade || airflow db init; \
+      airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true"
+    depends_on:
+      - postgres
+    restart: 'no'
+
+volumes:
+  pgdata:
+    driver: local
+  # Optional mounts used by Airflow service
+  dags:
+  logs:
+  plugins:
